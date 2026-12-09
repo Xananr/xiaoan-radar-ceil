@@ -1,0 +1,315 @@
+# Yeelight ceil65 (ESP32-C3-WROOM-02) — ESPHome 替换固件
+# v2.0.0（当前，大版本）：
+#   - 设备名固定为 xiaoan-radar-ceil：所有同型号灯共用同一个设备名/API/mDNS 名，
+#     不再写死 device_id，也不再用 name_add_mac_suffix 生成带后缀名。
+#   - 配网热点名 = xiaoan-radar-ceil-<4位hex>，由完整 6 字节 MAC 折叠成 16bit 得到，
+#     用高优先级 on_boot(600) 在 WiFi setup(250) 之前 set_ap 注入（否则会被设备名覆盖）。
+#     复制固件到其他灯，配置层零改动，热点名自动按 MAC 区分。
+#   - 灯实体名由「吸顶灯」改为「灯」。
+#   - 雷达调参为米家 App 三个语义参数：感应范围 1~5 m、无人延时 5~300 s、感应灵敏度 低/中/高。
+#   - 光敏阈值 pt=1 固化（实测只有 photo=1 才能触发 GPIO6 presence）。
+#
+# 硬件事实（实测）：
+#   - 雷达 presence = GPIO6 电平，1=有人 / 0=无人，UART 不传状态
+#   - UART TX=GPIO7 → 雷达 RX，115200 8N1，仅用于 #set 参数下发
+#   - 雷达命令全集 6 条：#set rg/dl/pt/mt<i>/ps<i> + #get al
+#
+# 米家参数映射（MIoT spec + 米家 App 截图双向印证）：
+#   - 感应范围（半径）: 米家 UI 1~5 m → #set rg <cm>   （UI 4.5 m ↔ rg 450）
+#   - 超时无人移动时间: 米家 UI 5 s~5 min → #set dl <s>（截图 10 s ↔ delay 10，1:1 实锤）
+#   - 感应灵敏度 低/中/高: 原厂无独立命令，映射为 mt[0..9]/ps[0..9] 阈值数组；
+#       高 = 原厂默认阈值组（截图显示"高"时回读值，精确复刻）
+#       中/低 = 在高基础上等比放大阈值（阈值越高→越难触发→越钝），工程近似，非原厂逐档实测
+
+substitutions:
+  name: xiaoan-radar-ceil
+  friendly_name: 吸顶灯
+
+esphome:
+  name: ${name}
+  name_add_mac_suffix: false   # 设备名固定，所有同型号灯共用；区分只靠配网热点名
+  friendly_name: ${friendly_name}
+  project:
+    name: xananr.ceil65
+    version: "2.0.0"
+  on_boot:
+    # 高优先级：必须在 WiFi(setup_priority 250) 之前注入 AP SSID，
+    # 否则 wifi_component 的 setup_ap_config_() 会用 App.get_name()（设备名）覆盖。
+    - priority: 600.0
+      then:
+        - lambda: |-
+            // 用完整 6 字节 MAC 折叠成 16bit，输出 4 位大写 hex 作为热点后缀。
+            // 偶数位 MAC(0/2/4) 折叠到低字节，奇数位(1/3/5) 折叠到高字节，6 字节全部参与。
+            // 本机 34:FA:1C:AA:16:77 → 低字节 0x34^0x1C^0x16=0x3E，高字节 0xFA^0xAA^0x77=0x27 → 0x273E
+            uint8_t mac[6] = {0};
+            get_mac_address_raw(mac);
+            uint16_t h = 0;
+            for (int i = 0; i < 6; i++) {
+              h ^= (uint16_t) mac[i] << ((i & 1) ? 8 : 0);
+            }
+            char ssid[32];
+            snprintf(ssid, sizeof(ssid), "${name}-%04X", h);
+            wifi::WiFiAP ap;
+            ap.set_ssid(ssid);
+            wifi::global_wifi_component->set_ap(ap);
+            ESP_LOGI("ap", "hotspot ssid=%s (mac-folded 4hex)", ssid);
+    - priority: -100
+      then:
+        - delay: 1s
+        # 开机把固件侧语义参数全量下发到雷达，配置以固件为准，不依赖雷达 NVS。
+        - lambda: |-
+            // 光敏固化：photo=1 时雷达才输出 GPIO6 presence；0/1000 均会让 presence 失效
+            id(radar_uart)->write_str("#set pt 1\r\n");
+            // 感应范围：米 → cm
+            int rg_cm = (int) (id(num_range).state * 100.0f);
+            char b[40];
+            snprintf(b, sizeof(b), "#set rg %d\r\n", rg_cm);
+            id(radar_uart)->write_str(b);
+            // 无人延时：秒
+            snprintf(b, sizeof(b), "#set dl %d\r\n", (int) id(num_delay).state);
+            id(radar_uart)->write_str(b);
+            ESP_LOGI("radar", "boot: pt=1 rg=%dcm dl=%ds", rg_cm, (int) id(num_delay).state);
+        - script.execute: apply_sensitivity
+        # 上电默认状态：select 已在 setup() 阶段从 NVS 恢复，这里按选择覆盖灯
+        - lambda: |-
+            auto boot_state = id(sel_power_on).current_option();
+            if (boot_state == "开灯") {
+              id(light_main).make_call().set_state(true).perform();
+              ESP_LOGI("boot", "power_on_state=ON (forced)");
+            } else if (boot_state == "关灯") {
+              id(light_main).make_call().set_state(false).perform();
+              ESP_LOGI("boot", "power_on_state=OFF (forced)");
+            } else {
+              ESP_LOGI("boot", "power_on_state=RESTORE (keep last)");
+            }
+
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+
+logger:
+  baud_rate: 115200
+  level: INFO
+
+wifi:
+  power_save_mode: NONE
+  # ap.ssid 留空：ESPHome 先生成默认热点名，随后被上面 priority 600 的 on_boot
+  # 用 set_ap() 覆盖成 xiaoan-radar-ceil-<4位hex>（由完整 MAC 派生），多台灯不重名。
+  ap: {}
+
+captive_portal:
+
+api:
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+  - platform: http_request
+    id: ota_from_repo
+
+time:
+  - platform: sntp
+    id: sntp_time
+    servers:
+      - 0.pool.ntp.org
+      - 1.pool.ntp.org
+
+http_request:
+  id: fw_http
+  timeout: 15s
+  watchdog_timeout: 60s
+
+update:
+  - platform: http_request
+    name: "固件更新"
+    id: fw_update
+    http_request_id: fw_http
+    ota_id: ota_from_repo
+    source: https://fastly.jsdelivr.net/gh/Xananr/xiaoan-radar-ceil@latest/manifest.json
+    update_interval: 6h
+
+web_server:
+  port: 80
+  version: 3
+
+# ---------------------------------------------------------------- 灯
+output:
+  - platform: ledc
+    pin: GPIO4
+    id: out_cold
+    channel: 2
+    frequency: 1000 Hz
+  - platform: ledc
+    pin: GPIO5
+    id: out_warm
+    channel: 3
+    frequency: 1000 Hz
+  - platform: ledc
+    pin: GPIO3
+    id: out_fill
+    channel: 1
+    frequency: 1000 Hz
+
+# 一个标准 HA 色温灯：亮度 + 色温，冷光 GPIO4 / 暖光 GPIO5。
+# gamma_correct: 1.0 保持线性（原厂 10bit/1024 手感，无 gamma 死区）。
+# GPIO3 补光通道跟随主灯亮度同步输出，不在 HA 单独暴露。
+light:
+  - platform: cwww
+    name: "灯"
+    id: light_main
+    cold_white: out_cold
+    warm_white: out_warm
+    cold_white_color_temperature: 6500 K
+    warm_white_color_temperature: 2700 K
+    gamma_correct: 1.0
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_state:
+      - lambda: |-
+          float br;
+          id(light_main).current_values_as_brightness(&br);
+          id(out_fill)->set_level(br);
+
+# ---------------------------------------------------------------- 雷达 UART（仅配置下发）
+# 只配 TX：GPIO7 → 雷达 RX。GPIO6 完全留给 presence 电平读取。
+uart:
+  - id: radar_uart
+    tx_pin: GPIO7
+    baud_rate: 115200
+
+# ---------------------------------------------------------------- 灵敏度阈值下发
+# 一次性重写 mt[0..9] / ps[0..9]。阈值越高越难触发（越钝）。
+# 高 = 原厂默认组（米家截图"高" + 回读值双重锚点），中/低 = 等比放大（工程近似）。
+script:
+  - id: apply_sensitivity
+    then:
+      - lambda: |-
+          std::string opt = id(sel_sensitivity).current_option();
+          int mt[10];
+          int ps;
+          if (opt == "低") {
+            mt[0]=14400; mt[1]=6000; mt[2]=6000; mt[3]=4000;
+            for (int i=4; i<10; i++) mt[i]=2500;
+            ps = 2000;
+          } else if (opt == "中") {
+            mt[0]=10800; mt[1]=4500; mt[2]=4500; mt[3]=3000;
+            for (int i=4; i<10; i++) mt[i]=1875;
+            ps = 1500;
+          } else {  // 高 = 原厂默认
+            mt[0]=7200; mt[1]=3000; mt[2]=3000; mt[3]=2000;
+            for (int i=4; i<10; i++) mt[i]=1250;
+            ps = 1000;
+          }
+          char b[40];
+          for (int i=0; i<10; i++) {
+            snprintf(b, sizeof(b), "#set mt%d %d\r\n", i, mt[i]);
+            id(radar_uart)->write_str(b);
+          }
+          for (int i=0; i<10; i++) {
+            snprintf(b, sizeof(b), "#set ps%d %d\r\n", i, ps);
+            id(radar_uart)->write_str(b);
+          }
+          ESP_LOGI("radar", "sensitivity=%s applied (mt0=%d ps=%d)", opt.c_str(), mt[0], ps);
+
+# ---------------------------------------------------------------- presence + 基础状态
+binary_sensor:
+  - platform: status
+    name: "在线状态 S"
+  - platform: gpio
+    id: radar_presence
+    pin: GPIO6
+    name: "人体存在"
+    device_class: occupancy
+    filters:
+      - delayed_on: 100ms
+      - delayed_off: 100ms
+
+sensor:
+  - platform: adc
+    pin: GPIO1
+    name: "市电检测电压 V"
+    id: mains_adc
+    attenuation: 12db
+    update_interval: 500ms
+    accuracy_decimals: 3
+    entity_category: diagnostic
+    device_class: voltage
+    unit_of_measurement: "V"
+
+  - platform: uptime
+    name: "运行时长"
+    entity_category: diagnostic
+
+  - platform: wifi_signal
+    name: "WiFi 信号"
+    update_interval: 60s
+    entity_category: diagnostic
+
+button:
+  - platform: restart
+    name: "重启设备"
+
+# ---------------------------------------------------------------- 米家语义化雷达参数
+number:
+  - platform: template
+    name: "感应范围 R"
+    id: num_range
+    unit_of_measurement: "m"
+    min_value: 1
+    max_value: 5
+    step: 0.5
+    initial_value: 4.5
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    set_action:
+      - lambda: |-
+          int cm = (int) (x * 100.0f);
+          char b[32];
+          snprintf(b, sizeof(b), "#set rg %d\r\n", cm);
+          id(radar_uart)->write_str(b);
+          ESP_LOGI("radar", "SET range %.1fm -> rg %dcm", x, cm);
+
+  - platform: template
+    name: "无人延时 T"
+    id: num_delay
+    unit_of_measurement: "s"
+    min_value: 5
+    max_value: 300
+    step: 1
+    initial_value: 10
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    set_action:
+      - lambda: |-
+          char b[32];
+          snprintf(b, sizeof(b), "#set dl %d\r\n", (int) x);
+          id(radar_uart)->write_str(b);
+          ESP_LOGI("radar", "SET delay %ds", (int) x);
+
+select:
+  - platform: template
+    name: "感应灵敏度"
+    id: sel_sensitivity
+    options:
+      - "低"
+      - "中"
+      - "高"
+    initial_option: "高"
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    on_value:
+      - script.execute: apply_sensitivity
+
+  - platform: template
+    name: "上电默认状态 B"
+    id: sel_power_on
+    options:
+      - "关灯"
+      - "开灯"
+      - "保持上次状态"
+    initial_option: "关灯"
+    optimistic: true
+    restore_value: true
