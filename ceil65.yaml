@@ -129,7 +129,7 @@ update:
     id: fw_update
     http_request_id: fw_http
     ota_id: ota_from_repo
-    source: https://fastly.jsdelivr.net/gh/Xananr/xiaoan-radar-ceil@latest/manifest.json
+    source: https://fastly.jsdelivr.net/gh/Xananr/xiaoan-radar-ceil@main/manifest.json
     update_interval: 6h
 
 web_server:

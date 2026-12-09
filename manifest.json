@@ -6,8 +6,8 @@
       "chipFamily": "ESP32-C3",
       "ota": {
         "path": "firmware.ota.bin",
-        "md5": "813791efd51427288dddb4a9322179b0",
-        "summary": "ESPHome v2.0.1：project.name 改 xananr.xiaoan-radar-ceil（修 HA 型号显示）；新增 IP 地址实体；感应范围默认4.5m/延时10s；上电默认关灯（调试期禁止默认开灯）；实体名去掉字母后缀（在线/人体存在/灯/市电检测电压/运行时长/WiFi信号/IP地址/感应范围/延时/感应灵敏度/上电默认状态）",
+        "md5": "c8ca7f19666aeede46542fbbcd58301e",
+        "summary": "ESPHome v2.0.1：project.name 改 xananr.xiaoan-radar-ceil（修 HA 型号显示）；新增 IP 地址实体；感应范围默认4.5m/延时10s；上电默认关灯（调试期禁止默认开灯）；实体名去掉字母后缀（在线/人体存在/灯/市电检测电压/运行时长/WiFi信号/IP地址/感应范围/延时/感应灵敏度/上电默认状态）；更新源@main（@latest缓存旧release元数据不可靠）",
         "release_url": "https://github.com/Xananr/xiaoan-radar-ceil/releases/tag/esphome-xiaoan-radar-ceil-v2.0.1"
       }
     }
