@@ -1,5 +1,8 @@
 # Yeelight ceil65 (ESP32-C3-WROOM-02) — ESPHome 替换固件
-# v2.0.0（当前，大版本）：
+# v2.0.1（当前）：project.name 改 xananr.xiaoan-radar-ceil（修 HA 里显示的型号 ceil65）；
+#   新增 IP 地址实体「IP 地址 P」(wifi_info)；感应范围/延时默认 4.5m/10s。
+#   上电默认状态保持「关灯」（调试期禁止默认开灯，太亮）。
+# v2.0.0（大版本）：
 #   - 设备名固定为 xiaoan-radar-ceil：所有同型号灯共用同一个设备名/API/mDNS 名，
 #     不再写死 device_id，也不再用 name_add_mac_suffix 生成带后缀名。
 #   - 配网热点名 = xiaoan-radar-ceil-<4位hex>，由完整 6 字节 MAC 折叠成 16bit 得到，
@@ -30,8 +33,8 @@ esphome:
   name_add_mac_suffix: false   # 设备名固定，所有同型号灯共用；区分只靠配网热点名
   friendly_name: ${friendly_name}
   project:
-    name: xananr.ceil65
-    version: "2.0.0"
+    name: xananr.xiaoan-radar-ceil
+    version: "2.0.1"
   on_boot:
     # 高优先级：必须在 WiFi(setup_priority 250) 之前注入 AP SSID，
     # 否则 wifi_component 的 setup_ap_config_() 会用 App.get_name()（设备名）覆盖。
@@ -214,7 +217,8 @@ script:
 # ---------------------------------------------------------------- presence + 基础状态
 binary_sensor:
   - platform: status
-    name: "在线状态 S"
+    id: bs_online
+    name: "在线"
   - platform: gpio
     id: radar_presence
     pin: GPIO6
@@ -227,7 +231,7 @@ binary_sensor:
 sensor:
   - platform: adc
     pin: GPIO1
-    name: "市电检测电压 V"
+    name: "市电检测电压"
     id: mains_adc
     attenuation: 12db
     update_interval: 500ms
@@ -245,6 +249,15 @@ sensor:
     update_interval: 60s
     entity_category: diagnostic
 
+# ---------------------------------------------------------------- IP 地址显示
+# wifi_info 上报 STA 拿到的 IP；显式 id 避免纯中文名转 ID 冲突。
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      id: ts_ip
+      name: "IP 地址"
+      icon: "mdi:ip-network"
+
 button:
   - platform: restart
     name: "重启设备"
@@ -252,7 +265,7 @@ button:
 # ---------------------------------------------------------------- 米家语义化雷达参数
 number:
   - platform: template
-    name: "感应范围 R"
+    name: "感应范围"
     id: num_range
     unit_of_measurement: "m"
     min_value: 1
@@ -271,7 +284,7 @@ number:
           ESP_LOGI("radar", "SET range %.1fm -> rg %dcm", x, cm);
 
   - platform: template
-    name: "无人延时 T"
+    name: "延时"
     id: num_delay
     unit_of_measurement: "s"
     min_value: 5
@@ -304,12 +317,12 @@ select:
       - script.execute: apply_sensitivity
 
   - platform: template
-    name: "上电默认状态 B"
+    name: "上电默认状态"
     id: sel_power_on
     options:
       - "关灯"
       - "开灯"
       - "保持上次状态"
-    initial_option: "关灯"
+    initial_option: "关灯"   # 调试期禁止默认开灯（太亮）
     optimistic: true
     restore_value: true

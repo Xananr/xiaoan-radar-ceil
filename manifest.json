@@ -1,14 +1,14 @@
 {
   "name": "xiaoan-radar-ceil",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "builds": [
     {
       "chipFamily": "ESP32-C3",
       "ota": {
         "path": "firmware.ota.bin",
-        "md5": "6776ff630e6821934beb5d8a113ceb38",
-        "summary": "ESPHome v2.0.0：设备名固定 xiaoan-radar-ceil，配网热点名由完整 MAC 派生 4 位 hex（自动区分多灯）；灯实体改名「灯」；米家语义雷达参数（范围1-5m/延时5-300s/灵敏度低中高）+光敏pt=1固化；线性gamma1.0；更新源迁至新仓库 xiaoan-radar-ceil",
-        "release_url": "https://github.com/Xananr/xiaoan-radar-ceil/releases/tag/esphome-xiaoan-radar-ceil-v2.0.0"
+        "md5": "813791efd51427288dddb4a9322179b0",
+        "summary": "ESPHome v2.0.1：project.name 改 xananr.xiaoan-radar-ceil（修 HA 型号显示）；新增 IP 地址实体；感应范围默认4.5m/延时10s；上电默认关灯（调试期禁止默认开灯）；实体名去掉字母后缀（在线/人体存在/灯/市电检测电压/运行时长/WiFi信号/IP地址/感应范围/延时/感应灵敏度/上电默认状态）",
+        "release_url": "https://github.com/Xananr/xiaoan-radar-ceil/releases/tag/esphome-xiaoan-radar-ceil-v2.0.1"
       }
     }
   ]
